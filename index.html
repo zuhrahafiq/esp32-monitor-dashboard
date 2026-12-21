@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>ESP32 Environmental Monitoring</title>
+  <style>
+    :root{--bg:#f3f6fb;--panel:#fff;--ink:#172033;--muted:#69758a;--line:#e5eaf2;--blue:#2563eb;--green:#16a34a;--red:#dc2626;--amber:#d97706}
+    *{box-sizing:border-box}body{margin:0;background:var(--bg);font:15px/1.5 Inter,Segoe UI,Arial,sans-serif;color:var(--ink)}
+    header{background:#101c35;color:#fff;padding:24px clamp(18px,4vw,56px);display:flex;justify-content:space-between;align-items:center;gap:18px;flex-wrap:wrap}
+    h1{font-size:clamp(21px,3vw,30px);margin:0 0 4px}header p{margin:0;color:#b9c6dc}.topright{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+    main{max-width:1200px;margin:28px auto;padding:0 20px}.toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+    button,select{border:1px solid #cbd5e1;border-radius:9px;background:#fff;padding:10px 14px;font-weight:600;color:var(--ink);cursor:pointer}
+    button.primary{background:var(--blue);border-color:var(--blue);color:#fff}button:disabled{opacity:.55;cursor:not-allowed}
+    .pill{display:inline-flex;align-items:center;gap:7px;border-radius:99px;padding:6px 11px;background:#e9eef7;color:#334155;font-size:13px;font-weight:700}
+    .dot{width:8px;height:8px;border-radius:50%;background:#94a3b8}.pill.ok .dot{background:var(--green)}.pill.bad .dot{background:var(--red)}
+    .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:19px;box-shadow:0 4px 16px #1e293b08}
+    .metric-head{display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-weight:650}.metric-icon{width:34px;height:34px;border-radius:10px;background:#edf3ff;color:var(--blue);display:grid;place-items:center;font-size:18px}
+    .value{font-size:clamp(27px,4vw,36px);font-weight:750;letter-spacing:-1px;margin:13px 0 2px}.unit{font-size:14px;color:var(--muted);font-weight:500}.sub{color:var(--muted);font-size:12px}
+    .status-card{display:flex;justify-content:space-between;align-items:center;gap:12px}.status-value{font-size:22px;font-weight:750;margin-top:8px}.safe{color:var(--green)}.danger{color:var(--red)}
+    .wide{grid-column:span 2}.chart-wrap{height:250px;position:relative}.chart-wrap canvas{width:100%;height:100%}
+    .section-title{font-size:17px;margin:0 0 15px}.meta{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.meta div{background:#f7f9fc;padding:12px;border-radius:10px}.meta small{display:block;color:var(--muted)}.meta strong{font-size:15px}
+    footer{text-align:center;color:var(--muted);font-size:12px;padding:28px}
+    @media(max-width:800px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.wide{grid-column:span 2}}
+    @media(max-width:520px){.grid{grid-template-columns:1fr}.wide{grid-column:span 1}.meta{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+<header>
+  <div><h1>Environmental Monitoring Dashboard</h1><p>ESP32 · Live sensor monitoring</p></div>
+  <div class="topright"><span id="connectionPill" class="pill"><span class="dot"></span><span id="connectionText">Not connected</span></span></div>
+</header>
+<main>
+  <div class="toolbar">
+    <div><strong>Live Overview</strong><div class="sub">Latest sensor readings from your ESP32</div></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <select id="source"><option value="wifi">Wi-Fi / Firebase</option><option value="usb">USB Serial</option></select>
+      <button id="connectUsb" class="primary">Connect USB</button>
+      <button id="disconnectUsb">Disconnect</button>
+    </div>
+  </div>
+  <section class="grid">
+    <article class="card"><div class="metric-head"><span>ADC Voltage</span><span class="metric-icon">ϟ</span></div><div class="value"><span id="adc">--</span> <span class="unit">mV</span></div><div class="sub">Analog sensor reading</div></article>
+    <article class="card"><div class="metric-head"><span>Light Intensity</span><span class="metric-icon">☀</span></div><div class="value"><span id="intensity">--</span><span class="unit"> %</span></div><div class="sub">Measured intensity</div></article>
+    <article class="card"><div class="metric-head"><span>Illuminance</span><span class="metric-icon">◉</span></div><div class="value"><span id="lux">--</span> <span class="unit">lux</span></div><div class="sub">Ambient light level</div></article>
+    <article class="card"><div class="metric-head"><span>Irradiance</span><span class="metric-icon">◌</span></div><div class="value"><span id="irradiance">--</span> <span class="unit">W/m²</span></div><div class="sub">Estimated irradiance</div></article>
+    <article class="card status-card"><div><div class="metric-head">Door Status</div><div id="door" class="status-value">--</div><div class="sub">Door sensor state</div></div><span class="metric-icon">▣</span></article>
+    <article class="card status-card"><div><div class="metric-head">System Status</div><div id="status" class="status-value">--</div><div class="sub">Current system condition</div></div><span class="metric-icon">✓</span></article>
+    <article class="card wide"><h2 class="section-title">Live Sensor Trends</h2><div class="chart-wrap"><canvas id="chart"></canvas></div><div class="sub">Recent intensity (%) and illuminance (lux) readings. Lines are scaled independently.</div></article>
+    <article class="card"><h2 class="section-title">Device Information</h2><div class="meta"><div><small>Reading number</small><strong id="number">--</strong></div><div><small>ESP32 time</small><strong id="deviceTime">--</strong></div><div><small>Last update</small><strong id="updated">--</strong></div></div></article>
+  </section>
+</main>
+<footer>ESP32 Monitoring · Hosted with GitHub Pages</footer>
+<script>
+  // Paste your Firebase Realtime Database URL here (without trailing slash).
+  const DATABASE_URL = "https://YOUR-PROJECT-default-rtdb.asia-southeast1.firebasedatabase.app";
+  const DATA_PATH = "/sensor/latest.json";
+  let reader = null, serialPort = null, polling = null;
+  const history = [];
+  const $ = id => document.getElementById(id);
+
+  function setConnection(ok, text) {
+    $("connectionPill").className = "pill " + (ok ? "ok" : "bad");
+    $("connectionText").textContent = text;
+  }
+  function showData(d) {
+    if (!d) return;
+    $("adc").textContent = fmt(d.adc_mV, 0);
+    $("intensity").textContent = fmt(d.intensity, 1);
+    $("lux").textContent = fmt(d.lux, 1);
+    $("irradiance").textContent = fmt(d.irradiance, 2);
+    $("door").textContent = d.door || "--";
+    $("status").textContent = (d.status || "--").replaceAll("_", " ");
+    $("status").className = "status-value " + ((d.status || "").includes("SAFE") ? "safe" : "danger");
+    $("door").className = "status-value " + ((d.door || "").toUpperCase() === "CLOSED" ? "safe" : "danger");
+    $("number").textContent = d.no ?? "--";
+    $("deviceTime").textContent = d.time_s != null ? Number(d.time_s).toFixed(1) + " s" : "--";
+    $("updated").textContent = new Date().toLocaleTimeString();
+    if (Number.isFinite(Number(d.intensity)) && Number.isFinite(Number(d.lux))) {
+      history.push({i:Number(d.intensity),l:Number(d.lux)}); if(history.length>30) history.shift(); drawChart();
+    }
+  }
+  function fmt(v, n) { return v == null || v === "" ? "--" : Number(v).toFixed(n); }
+  async function pollFirebase() {
+    try {
+      const r = await fetch(DATABASE_URL + DATA_PATH + "?t=" + Date.now(), {cache:"no-store"});
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const d = await r.json();
+      if (!d) throw new Error("No data received");
+      showData(d); setConnection(true, "Wi-Fi connected");
+    } catch(e) { setConnection(false, "Wi-Fi: " + e.message); }
+  }
+  function startWifi() {
+    stopWifi(); pollFirebase(); polling = setInterval(pollFirebase, 1500);
+  }
+  function stopWifi() { if(polling) clearInterval(polling); polling=null; }
+
+  $("source").addEventListener("change", () => {
+    if ($("source").value === "wifi") { closeUsb(); startWifi(); $("connectUsb").disabled=true; }
+    else { stopWifi(); $("connectUsb").disabled=false; setConnection(false,"USB not connected"); }
+  });
+  async function connectUsb() {
+    if (!("serial" in navigator)) { alert("Web Serial requires Google Chrome or Microsoft Edge on desktop, served over HTTPS."); return; }
+    try {
+      serialPort = await navigator.serial.requestPort();
+      await serialPort.open({ baudRate: 115200 });
+      const decoder = new TextDecoderStream();
+      serialPort.readable.pipeTo(decoder.writable);
+      reader = decoder.readable.getReader();
+      setConnection(true, "USB connected");
+      while (true) {
+        const {value, done} = await reader.read(); if(done) break;
+        lineBuffer += value;
+        let lines = lineBuffer.split(/\r?\n/); lineBuffer = lines.pop();
+        for (const line of lines) { const d = parseSerial(line); if(d) showData(d); }
+      }
+    } catch(e) { setConnection(false, "USB: " + e.message); }
+  }
+  let lineBuffer = "";
+  function parseSerial(line) {
+    // Expected format: No: 1951 | Time: 975.5 s | ADC: 886 mV | Intensity: 73.2 % | Lux: 104.5 | Irradiance: 0.87 W/m2 | Door: CLOSED | Status: SYSTEM_SAFE
+    const get = (re) => { const m=line.match(re); return m ? m[1] : null; };
+    const no=get(/No:\s*(\d+)/i), time=get(/Time:\s*([\d.]+)/i), adc=get(/ADC:\s*([\d.]+)/i),
+      intensity=get(/Intensity:\s*([\d.]+)/i), lux=get(/Lux:\s*([\d.]+)/i),
+      irradiance=get(/Irradiance:\s*([\d.]+)/i), door=get(/Door:\s*([A-Z_]+)/i), status=get(/Status:\s*([A-Z_]+)/i);
+    if(adc===null || intensity===null || lux===null || irradiance===null) return null;
+    return {no:Number(no),time_s:Number(time),adc_mV:Number(adc),intensity:Number(intensity),lux:Number(lux),irradiance:Number(irradiance),door,status};
+  }
+  async function closeUsb() {
+    try { if(reader){await reader.cancel();reader.releaseLock();reader=null;} if(serialPort){await serialPort.close();serialPort=null;} } catch(e){}
+  }
+  $("connectUsb").addEventListener("click", connectUsb);
+  $("disconnectUsb").addEventListener("click", async()=>{await closeUsb();setConnection(false,"USB disconnected");});
+  function drawChart() {
+    const c=$("chart"),ctx=c.getContext("2d"),w=c.clientWidth,h=c.clientHeight,ratio=window.devicePixelRatio||1;
+    c.width=w*ratio;c.height=h*ratio;ctx.scale(ratio,ratio);ctx.clearRect(0,0,w,h);
+    const pad=24;ctx.strokeStyle="#e7edf5";ctx.lineWidth=1;
+    for(let k=0;k<5;k++){let y=pad+(h-2*pad)*k/4;ctx.beginPath();ctx.moveTo(pad,y);ctx.lineTo(w-pad,y);ctx.stroke();}
+    if(history.length<2)return;
+    const draw=(key,color)=>{ctx.strokeStyle=color;ctx.lineWidth=2.5;ctx.beginPath();history.forEach((p,i)=>{let x=pad+(w-2*pad)*i/(history.length-1);let vals=history.map(a=>a[key]);let min=Math.min(...vals),max=Math.max(...vals);let y=h-pad-(max===min?.5:(p[key]-min)/(max-min))*(h-2*pad);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);});ctx.stroke();};
+    draw("i","#2563eb");draw("l","#16a34a");
+  }
+  window.addEventListener("resize",drawChart);
+  if ($("source").value === "wifi") { $("connectUsb").disabled=true; startWifi(); }
+</script>
+</body>
+</html>
